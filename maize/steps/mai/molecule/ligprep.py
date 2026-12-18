@@ -178,9 +178,12 @@ class Ligprep(Schrodinger):
         wait_for_file(output_sdf, timeout=5)
         parsed_mols = load_sdf_library(output_sdf, split_strategy="schrodinger-tag")
 
-        # Overwrite input list with successfully generated mols
+        # Overwrite input list with successfully generated mols, preserving the
+        # original SMILES so downstream nodes (e.g. ReinventExit) can match
+        # scored molecules back to the input SMILES.
         for mol in parsed_mols:
             original_index = int(cast(int, mol.molecules[0].get_tag("i_sm_idx")))
+            mol.smiles = mols[original_index].smiles
             mols[original_index] = mol
 
         self.logger.debug(f"exiting Ligprep, output list is {len(mols)} elements long")
