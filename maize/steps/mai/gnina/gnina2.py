@@ -137,6 +137,11 @@ class _GninaParameters(Node, register=False):
     minimize_pose: Parameter[bool] = Parameter(default=False)
     """Carry out final minimization before writing out"""
 
+    minimize_addh: Flag = Flag(default=True)
+    """Whether to add hydrogens during final constraint minimization.
+    Set to ``False`` when the upstream preparation tool (e.g. LigPrep)
+    already delivers complete explicit-H structures."""
+
     local_opt_ref: FileParameter[Annotated[Path, Suffix("sdf")]] = FileParameter(optional=True)
     """Reference structure filename for local optimization"""
 
@@ -169,8 +174,11 @@ class Gnina(_GninaParameters):  # FIXME: change class name back later when teste
         is_ensemble = n_receptors > 1
 
         mols = self.inp.receive()
-        smilies = {mol.name: mol.smiles for mol in mols}
-        properties = read_properties(mols)
+        # Key smilies by the i:j names the schrodinger save will assign.  Using a dict (not a
+        # list) keeps restoration correct when gnina drops a molecule: the matching loop in
+        # _process_results finds no entry for the dropped mol and skips it, leaving all others
+        # correctly assigned regardless of order.
+        smilies = {f"{i}:0": mol.smiles for i, mol in enumerate(mols)}
 
         ref = self._resolve_ref(mols)
         mode = self.mode.value
@@ -183,7 +191,12 @@ class Gnina(_GninaParameters):  # FIXME: change class name back later when teste
 
         kekulize = mode != "fragment_covalent"
         inputs = Path(INPUT_FILENAME)
-        save_sdf_library(inputs, mols, split_strategy="none", conformers=True, kekulize=kekulize)
+        # Normalise isomer names to i:j before writing so the gnina output can always be loaded
+        # with split_strategy="schrodinger", regardless of the upstream preparation tool
+        # (Gypsum or LigPrep).  The save mutates iso.name in-place, so read_properties must
+        # be called afterwards to key the properties dict by the same i:j names.
+        save_sdf_library(inputs, mols, split_strategy="schrodinger", conformers=True, kekulize=kekulize)
+        properties = read_properties(mols)
 
         commands: list[str] = []
         outputs: list[Path] = []
@@ -416,8 +429,9 @@ class Gnina(_GninaParameters):  # FIXME: change class name back later when teste
             for iso in mol.molecules:
                 if minimize:
                     self.logger.info("final constraint minimization before write-out")
-                    # FIXME: reconstruct hydrogens from Gypsum prep
-                    iso._molecule = constraint_miminimzation(iso._molecule, self.logger, addHs=True)
+                    iso._molecule = constraint_miminimzation(
+                        iso._molecule, self.logger, addHs=self.minimize_addh.value
+                    )
 
                 for score_tag, agg in zip(self.SCORE_TAGS, self.SCORE_TAGS_AGG):
                     for conf in iso.conformers:
